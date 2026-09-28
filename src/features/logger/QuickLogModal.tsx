@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Camera, Type, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import { MealEntry, MealType } from '../../shared/types/nutrition';
 import { UserSettings } from '../../shared/types/settings';
@@ -8,6 +8,7 @@ import { buildMealExtractionPrompt } from './parserPrompt';
 import { geminiService } from '../../shared/services/geminiService';
 import { determineCurrentMealType } from '../advisor/advisorPrompt';
 import { useSubscription } from '../subscription/SubscriptionContext';
+import { MealPhotoPicker } from './MealPhotoPicker';
 
 interface QuickLogModalProps {
   isOpen: boolean;
@@ -28,9 +29,8 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMsg, setLoadingMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentHour = new Date().getHours() + new Date().getMinutes() / 60;
   const initialMealType = determineCurrentMealType(currentHour).type;
@@ -53,6 +53,8 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
     }
+    setLoading(false);
+    setLoadingMsg(null);
     onClose();
   };
 
@@ -82,7 +84,13 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
     }
 
     setLoading(true);
+    setLoadingMsg(t.logger.analyzing);
     setError(null);
+
+    // Dynamic progress notification if inference takes more than 4s
+    const slowTimer = setTimeout(() => {
+      setLoadingMsg('A calcular calorias e macronutrientes...');
+    }, 4000);
 
     try {
       let imagePayload: { base64: string; mimeType: string } | undefined;
@@ -113,6 +121,10 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
         cleanedJson = jsonMatch[0];
       }
 
+      if (!cleanedJson) {
+        throw new Error('Não foi possível extrair dados nutricionais da resposta.');
+      }
+
       const parsedData = JSON.parse(cleanedJson);
       if (tab === 'photo') {
         recordAction('photo');
@@ -121,11 +133,11 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
       handleClose();
     } catch (err: unknown) {
       console.error('Gemini extraction error', err);
-      setError(
-        err instanceof Error ? err.message : t.logger.genericError
-      );
+      setError(err instanceof Error ? err.message : t.logger.genericError);
     } finally {
+      clearTimeout(slowTimer);
       setLoading(false);
+      setLoadingMsg(null);
     }
   };
 
@@ -146,6 +158,7 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
         {/* Tab switchers: Photo vs Text */}
         <div className="grid grid-cols-2 p-1.5 bg-neutral-950 border-b border-neutral-800 text-xs">
           <button
+            type="button"
             onClick={() => setTab('photo')}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-xl font-medium transition-all ${
               tab === 'photo'
@@ -162,6 +175,7 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
             )}
           </button>
           <button
+            type="button"
             onClick={() => setTab('text')}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-xl font-medium transition-all ${
               tab === 'text'
@@ -196,44 +210,13 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
 
           {/* Photo Tab Content */}
           {tab === 'photo' && (
-            <div className="space-y-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-
-              {previewUrl ? (
-                <div className="relative rounded-xl overflow-hidden border border-neutral-800 max-h-56 bg-black flex items-center justify-center">
-                  <img src={previewUrl} alt="Meal preview" className="max-h-56 object-contain w-full" />
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="absolute bottom-2 right-2 bg-neutral-900/90 hover:bg-neutral-900 text-xs text-neutral-200 px-2.5 py-1 rounded-lg border border-neutral-700"
-                  >
-                    {t.logger.changePhoto}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full py-8 border-2 border-dashed border-neutral-800 hover:border-emerald-500/50 rounded-2xl flex flex-col items-center justify-center gap-2 bg-neutral-950/50 hover:bg-neutral-950 transition-colors group cursor-pointer"
-                >
-                  <div className="w-10 h-10 rounded-full bg-neutral-900 flex items-center justify-center text-neutral-400 group-hover:text-emerald-400 transition-colors">
-                    <Camera className="w-5 h-5" />
-                  </div>
-                  <span className="text-xs font-medium text-neutral-300">
-                    {t.logger.photoUploadPrompt}
-                  </span>
-                  <span className="text-[10px] text-neutral-500">
-                    {t.logger.photoUploadSub}
-                  </span>
-                </button>
-              )}
-            </div>
+            <MealPhotoPicker
+              previewUrl={previewUrl}
+              onFileChange={handleFileChange}
+              changePhotoLabel={t.logger.changePhoto}
+              uploadPromptLabel={t.logger.photoUploadPrompt}
+              uploadSubLabel={t.logger.photoUploadSub}
+            />
           )}
 
           {/* Text Tab Content */}
@@ -264,8 +247,8 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-neutral-800 bg-neutral-950/80 shrink-0">
           <button
             type="button"
-            onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200"
+            onClick={handleClose}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200 cursor-pointer"
           >
             {t.common.cancel}
           </button>
@@ -278,7 +261,7 @@ export const QuickLogModal: React.FC<QuickLogModalProps> = ({
             {loading ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>{t.logger.analyzing}</span>
+                <span>{loadingMsg || t.logger.analyzing}</span>
               </>
             ) : (
               <>

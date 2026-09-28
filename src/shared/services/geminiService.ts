@@ -91,9 +91,13 @@ class GeminiService {
           errMsg.includes('UNAVAILABLE') ||
           errMsg.includes('overloaded') ||
           errMsg.includes('404') ||
-          errMsg.includes('NOT_FOUND');
+          errMsg.includes('NOT_FOUND') ||
+          errMsg.includes('timeout') ||
+          errMsg.includes('Tempo limite') ||
+          errMsg.includes('excedido') ||
+          errMsg.includes('abort');
 
-        // Only fallback if quota/error is hit and user enabled auto-fallback (or model was 404/503)
+        // Only fallback if quota/error is hit and user enabled auto-fallback (or model was 404/503/timeout)
         if (shouldFallback && settings.autoFallbackOnRateLimit && i < fallbackList.length - 1) {
           console.warn(`[Gemini] Model ${currentModel} failed (${errMsg.substring(0, 80)}), failing over to ${fallbackList[i + 1]}`);
           continue;
@@ -131,11 +135,28 @@ class GeminiService {
       };
     }
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, 20000);
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+    } catch (fetchErr: unknown) {
+      clearTimeout(timeoutId);
+      if (fetchErr instanceof Error && (fetchErr.name === 'AbortError' || fetchErr.message?.includes('aborted'))) {
+        throw new Error(`Tempo limite (20s) excedido para o modelo ${model}.`);
+      }
+      throw fetchErr;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       const errText = await response.text();
@@ -150,7 +171,33 @@ class GeminiService {
     }
 
     const data = await response.json();
-    const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const parts = data?.candidates?.[0]?.content?.parts;
+    let candidateText = '';
+
+    if (Array.isArray(parts)) {
+      // Filter out thinking tokens so model internal scratchpad isn't returned
+      const nonThoughtParts = parts.filter(
+        (p: { thought?: boolean; text?: string }) => !p.thought && typeof p.text === 'string'
+      );
+      if (nonThoughtParts.length > 0) {
+        candidateText = nonThoughtParts.map((p: { text?: string }) => p.text ?? '').join('');
+      } else {
+        candidateText = parts.map((p: { text?: string }) => p.text ?? '').join('');
+      }
+    }
+
+    if (!candidateText.trim()) {
+      const blockReason = data?.promptFeedback?.blockReason;
+      if (blockReason) {
+        throw new Error(`Resposta bloqueada pelos filtros de segurança do Gemini (${blockReason}).`);
+      }
+      const finishReason = data?.candidates?.[0]?.finishReason;
+      if (finishReason && finishReason !== 'STOP') {
+        throw new Error(`O modelo terminou sem resposta (motivo: ${finishReason}).`);
+      }
+      throw new Error(`O modelo ${model} retornou uma resposta vazia.`);
+    }
+
     return candidateText;
   }
 
@@ -205,10 +252,12 @@ class GeminiService {
 
   private getFallbackChain(startModel: GeminiModelId): GeminiModelId[] {
     // Prioritized high-budget fallback chain:
-    // 500 RPD -> 500 RPD -> 14,400 RPD
+    // 500 RPD -> 500 RPD -> 20 RPD -> 20 RPD -> 14,400 RPD
     const priorityFallbacks: GeminiModelId[] = [
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash',
       'gemma-4-26b-a4b-it',
     ];
 

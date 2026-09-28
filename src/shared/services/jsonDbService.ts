@@ -68,6 +68,11 @@ class JsonDbService {
     const cached = typeof window !== 'undefined' ? localStorage.getItem(key) : null;
     const settings: UserSettings = cached ? JSON.parse(cached) : { ...DEFAULT_USER_SETTINGS };
 
+    const legacyModels = ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
+    if (legacyModels.includes(settings.activeModel)) {
+      settings.activeModel = 'gemini-3.5-flash-lite';
+    }
+
     const envKey = import.meta.env.VITE_GEMINI_API_KEY;
     if (!settings.geminiApiKey && envKey) {
       settings.geminiApiKey = envKey;

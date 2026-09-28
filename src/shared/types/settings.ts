@@ -50,21 +50,21 @@ export const AVAILABLE_MODELS: ModelOption[] = [
   },
   {
     id: 'gemini-2.0-flash',
-    name: 'Gemini 2.0 Flash',
-    badge: 'Standard Tier',
-    description: 'Alta precisão multimodal para chaves Standard com faturação.',
+    name: 'Gemini 2.0 Flash (Legado)',
+    badge: 'Legado • Fallback Auto',
+    description: 'Modelo descontinuado. Faz fallback automático para Gemini 3.5 Flash-Lite.',
   },
   {
     id: 'gemini-2.0-flash-lite',
-    name: 'Gemini 2.0 Flash-Lite',
-    badge: 'Standard Tier',
-    description: 'Consumo rápido de tokens e baixa latência em Standard.',
+    name: 'Gemini 2.0 Flash-Lite (Legado)',
+    badge: 'Legado • Fallback Auto',
+    description: 'Modelo descontinuado. Faz fallback automático para Gemini 3.5 Flash-Lite.',
   },
   {
     id: 'gemini-1.5-flash',
-    name: 'Gemini 1.5 Flash',
-    badge: 'Legado Estável',
-    description: 'Modelo de fallback comprovado para processamento multimodal.',
+    name: 'Gemini 1.5 Flash (Legado)',
+    badge: 'Legado • Fallback Auto',
+    description: 'Modelo descontinuado. Faz fallback automático para Gemini 3.5 Flash-Lite.',
   },
 ];
 
