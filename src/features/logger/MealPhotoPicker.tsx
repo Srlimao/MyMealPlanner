@@ -18,13 +18,19 @@ export const MealPhotoPicker: React.FC<MealPhotoPickerProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const handleOpenPicker = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
   return (
     <div className="space-y-3">
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         onChange={onFileChange}
         className="hidden"
       />
@@ -34,7 +40,7 @@ export const MealPhotoPicker: React.FC<MealPhotoPickerProps> = ({
           <img src={previewUrl} alt="Meal preview" className="max-h-56 object-contain w-full" />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleOpenPicker}
             className="absolute bottom-2 right-2 bg-neutral-900/90 hover:bg-neutral-900 text-xs text-neutral-200 px-2.5 py-1 rounded-lg border border-neutral-700 cursor-pointer"
           >
             {changePhotoLabel}
@@ -43,7 +49,7 @@ export const MealPhotoPicker: React.FC<MealPhotoPickerProps> = ({
       ) : (
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={handleOpenPicker}
           className="w-full py-8 border-2 border-dashed border-neutral-800 hover:border-emerald-500/50 rounded-2xl flex flex-col items-center justify-center gap-2 bg-neutral-950/50 hover:bg-neutral-950 transition-colors group cursor-pointer"
         >
           <div className="w-10 h-10 rounded-full bg-neutral-900 flex items-center justify-center text-neutral-400 group-hover:text-emerald-400 transition-colors">

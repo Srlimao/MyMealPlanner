@@ -75,6 +75,12 @@ test.describe('Eating Helper - Responsive Design & Overflow Verification', () =>
     const modal = page.locator('.fixed.inset-0').first();
     await expect(modal).toBeVisible();
 
+    // Verify file input allows both camera and file selection (no forced capture attribute)
+    const fileInput = modal.locator('input[type="file"][accept="image/*"]');
+    await expect(fileInput).toBeAttached();
+    const captureAttr = await fileInput.getAttribute('capture');
+    expect(captureAttr).toBeNull();
+
     const isOverflowing = await page.evaluate(() => {
       return document.documentElement.scrollWidth > window.innerWidth;
     });
