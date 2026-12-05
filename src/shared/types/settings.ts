@@ -95,6 +95,6 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   autoFallbackOnRateLimit: true,
   language: 'pt',
   targets: DEFAULT_TARGETS,
-  remoteDbUrl: 'https://db.dunhas.com/api',
+  remoteDbUrl: '/api/data',
   remoteDbApiKey: '',
 };

@@ -7,6 +7,7 @@ import {
 } from './types';
 import { GeminiModelId } from '../../shared/types/settings';
 import { jsonDbService } from '../../shared/services/jsonDbService';
+import { getAuthHeaders } from '../auth/authService';
 import { getLocalDateString } from '../../shared/utils/dateUtils';
 
 class SubscriptionService {
@@ -33,19 +34,25 @@ class SubscriptionService {
 
   async syncUserTierRemote(uidOverride?: string): Promise<UserTier> {
     const uid = uidOverride || jsonDbService.getUserId();
-    if (!uid || uid.startsWith('e2e_')) return this.getUserTier();
+    if (!uid || uid === 'guest_user' || uid.startsWith('e2e_')) return this.getUserTier();
 
     try {
-      const remote = await jsonDbService.getDocument<{ tier?: UserTier }>('eating_users', uid);
-      if (remote?.tier && (remote.tier === 'free' || remote.tier === 'starter' || remote.tier === 'pro')) {
+      const res = await fetch('/api/presence', {
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) return this.getUserTier();
+      const json = await res.json();
+      const remoteTier = json?.user?.tier as UserTier | undefined;
+      if (remoteTier && (remoteTier === 'free' || remoteTier === 'starter' || remoteTier === 'pro')) {
         const local = this.getUserTier();
-        if (local !== remote.tier) {
+        if (local !== remoteTier) {
           const key = this.getCacheKey('tier');
-          localStorage.setItem(key, remote.tier);
+          localStorage.setItem(key, remoteTier);
 
           // Update active model
           const settings = jsonDbService.getUserSettings();
-          const targetModel = TIER_CONFIGS[remote.tier].defaultModel;
+          const targetModel = TIER_CONFIGS[remoteTier].defaultModel;
           if (settings.activeModel !== targetModel) {
             jsonDbService.saveUserSettings({
               ...settings,
@@ -53,7 +60,7 @@ class SubscriptionService {
             });
           }
         }
-        return remote.tier;
+        return remoteTier;
       }
     } catch {
       // Offline fallback
@@ -76,17 +83,15 @@ class SubscriptionService {
       });
     }
 
-    // Remote persistence to eating_users collection on db.dunhas.com
+    // Remote persistence via /api/presence on Cloudflare Pages
     const uid = jsonDbService.getUserId();
-    if (uid && !uid.startsWith('e2e_')) {
-      jsonDbService.getDocument<Record<string, unknown>>('eating_users', uid).then((existing) => {
-        jsonDbService.upsertDocument('eating_users', uid, {
-          ...(existing || {}),
-          uid,
-          tier,
-          updatedAt: new Date().toISOString(),
-        });
-      });
+    if (uid && uid !== 'guest_user' && !uid.startsWith('e2e_')) {
+      fetch('/api/presence', {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ tier, updateTier: true }),
+      }).catch(() => {});
     }
   }
 

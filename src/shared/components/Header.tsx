@@ -4,6 +4,7 @@ import { UserSettings } from '../types/settings';
 import { TRANSLATIONS } from '../i18n/translations';
 import { SUPPORTED_LANGUAGES, getLanguageInfo } from '../i18n';
 import { UserProfileDropdown } from '../../features/auth/UserProfileDropdown';
+import { useAuth } from '../../features/auth/AuthContext';
 
 interface HeaderProps {
   settings: UserSettings;
@@ -24,6 +25,7 @@ export const Header: React.FC<HeaderProps> = ({
   canInstall,
   onInstallApp,
 }) => {
+  const { hasServerGeminiKey } = useAuth();
   const t = TRANSLATIONS[settings.language];
   const currentLang = getLanguageInfo(settings.language);
 
@@ -61,7 +63,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               />
               <span className="text-[9px] sm:text-[10px] text-neutral-400 tracking-wide uppercase font-medium truncate">
-                {isOnline ? 'db.dunhas.com' : 'offline'}
+                {isOnline ? 'eating.dunhas.com' : 'offline'}
               </span>
             </div>
           </div>
@@ -115,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* User Profile & Account Dropdown */}
           <UserProfileDropdown
             lang={settings.language}
-            hasGeminiKey={Boolean(settings.geminiApiKey)}
+            hasGeminiKey={Boolean(settings.geminiApiKey) || hasServerGeminiKey}
             onOpenSettings={onOpenSettings}
           />
         </div>

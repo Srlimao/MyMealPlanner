@@ -40,7 +40,7 @@ export const UserProfileDropdown: React.FC<UserProfileDropdownProps> = ({
 
   if (!user) return null;
 
-  const isGoogle = user.providerData.some((p) => p.providerId === 'google.com');
+  const isGoogle = (user.providerData || []).some((p) => p.providerId === 'google.com');
   const initial = (user.displayName || user.email || 'U')[0].toUpperCase();
   const tierConfig = TIER_CONFIGS[tier];
 

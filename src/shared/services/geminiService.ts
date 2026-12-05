@@ -1,7 +1,6 @@
 import { GeminiModelId } from '../types/settings';
 import { jsonDbService } from './jsonDbService';
-
-const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+import { getAuthHeaders } from '../../features/auth/authService';
 
 export interface GeminiResponse<T = string> {
   data: T;
@@ -56,7 +55,7 @@ class GeminiService {
     const settings = jsonDbService.getUserSettings();
     const apiKey = settings.geminiApiKey;
 
-    if (!apiKey) {
+    if (!apiKey && !jsonDbService.getHasServerGeminiKey()) {
       throw new Error(
         'Nenhuma chave API Gemini configurada. Por favor, adicione a sua chave nas Configurações.'
       );
@@ -115,11 +114,10 @@ class GeminiService {
     apiKey: string,
     opts: GenerateContentOptions
   ): Promise<string> {
-    const endpoint = `${GEMINI_API_URL}/${model}:generateContent?key=${apiKey}`;
-
     const contents = this.buildContents(opts.prompt, opts.image, opts.history);
 
     const requestBody: Record<string, unknown> = {
+      model,
       contents,
     };
 
@@ -135,6 +133,14 @@ class GeminiService {
       };
     }
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    };
+    if (apiKey) {
+      headers['X-User-Gemini-Key'] = apiKey;
+    }
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
       controller.abort();
@@ -142,9 +148,10 @@ class GeminiService {
 
     let response: Response;
     try {
-      response = await fetch(endpoint, {
+      response = await fetch('/api/gemini', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
+        credentials: 'include',
         body: JSON.stringify(requestBody),
         signal: controller.signal,
       });

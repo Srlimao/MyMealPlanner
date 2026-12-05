@@ -237,7 +237,6 @@
     "invalidEmail": "Please enter a valid email address.",
     "authFailed": "Authentication failed. Please check your credentials.",
     "accountCreated": "Account created successfully!",
-    "firebaseNotConfigured": "Firebase is not configured. Please set the VITE_FIREBASE_* environment variables.",
     "personalApiKeyNotice": "Your Gemini API Key is stored privately and securely on this account.",
     "apiKeyConfigured": "Gemini Key configured",
     "apiKeyMissing": "Gemini Key missing",

@@ -1,29 +1,23 @@
 import { AdminUserSummary, FinancialSummary } from './types';
 import { UserTier, TIER_CONFIGS, UserUsageRecord } from '../subscription/types';
-import { User } from '../auth/authService';
-import { jsonDbService } from '../../shared/services/jsonDbService';
+import { User, getAuthHeaders } from '../auth/authService';
 import { getLocalDateString } from '../../shared/utils/dateUtils';
 
 const DEFAULT_ADMIN_EMAILS = [
+  'w.back93@gmail.com',
   'admin@dunhas.com',
   'test@example.com', // for E2E tests
 ];
 
 class AdminService {
-  isAdmin(email?: string | null): boolean {
+  isAdmin(email?: string | null, user?: User | null): boolean {
+    if (user?.isAdmin || user?.role === 'admin') return true;
     if (!email) return false;
     const lower = email.toLowerCase().trim();
 
     // Check dev override (development/testing only)
     if (import.meta.env.DEV && typeof window !== 'undefined' && localStorage.getItem('eh_admin_mode') === 'true') {
       return true;
-    }
-
-    // Check environment variable (VITE_ADMIN_EMAILS)
-    const envAdmins = import.meta.env.VITE_ADMIN_EMAILS;
-    if (envAdmins) {
-      const list = envAdmins.split(',').map((e: string) => e.trim().toLowerCase());
-      if (list.includes(lower)) return true;
     }
 
     return DEFAULT_ADMIN_EMAILS.includes(lower);
@@ -78,29 +72,46 @@ class AdminService {
     }
     this.saveLocalUsers(users);
 
-    // Sync to remote db.dunhas.com
+    // Sync to Cloudflare Pages Function (/api/presence)
+    if (user.uid === 'guest_user') return;
     try {
-      const remote = await jsonDbService.getDocument<AdminUserSummary>('eating_users', user.uid);
-      const merged: AdminUserSummary = {
-        ...summary,
-        tier: remote?.tier || currentTier,
-        lastActive: nowIso,
-      };
-      if (remote?.tier && remote.tier !== currentTier) {
-        localStorage.setItem(`eh_${user.uid}_tier`, remote.tier);
+      const res = await fetch('/api/presence', {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          chatsToday: liveChats,
+          photosToday: livePhotos,
+          tier: currentTier,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const remoteTier = json?.user?.tier;
+        if (remoteTier && remoteTier !== currentTier) {
+          localStorage.setItem(`eh_${user.uid}_tier`, remoteTier);
+        }
       }
-      await jsonDbService.upsertDocument('eating_users', user.uid, merged);
     } catch {
-      jsonDbService.upsertDocument('eating_users', user.uid, summary);
+      // offline fallback
     }
   }
 
   async fetchAllUsers(): Promise<AdminUserSummary[]> {
     try {
-      const remoteUsers = await jsonDbService.listDocuments<AdminUserSummary>('eating_users', 100);
-      if (remoteUsers.length > 0) {
-        this.saveLocalUsers(remoteUsers);
-        return remoteUsers;
+      const res = await fetch('/api/admin/users', {
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const remoteUsers: AdminUserSummary[] = Array.isArray(json?.results)
+          ? json.results.map((r: { data: AdminUserSummary }) => r.data).filter(Boolean)
+          : [];
+        if (remoteUsers.length > 0) {
+          this.saveLocalUsers(remoteUsers);
+          return remoteUsers;
+        }
       }
     } catch {
       // Offline fallback
@@ -118,11 +129,9 @@ class AdminService {
   async overrideUserTier(uid: string, newTier: UserTier): Promise<void> {
     const users = this.getLocalUsers();
     const idx = users.findIndex((u) => u.uid === uid);
-    let targetUser: AdminUserSummary | undefined;
     if (idx >= 0) {
       users[idx].tier = newTier;
       users[idx].lastActive = new Date().toISOString();
-      targetUser = users[idx];
       this.saveLocalUsers(users);
     }
 
@@ -131,21 +140,12 @@ class AdminService {
     }
 
     try {
-      const existing = await jsonDbService.getDocument<AdminUserSummary>('eating_users', uid);
-      const updated: AdminUserSummary = {
-        ...(existing || targetUser || {
-          uid,
-          email: 'usuario@dunhas.com',
-          displayName: 'Usuário',
-          chatsToday: 0,
-          photosToday: 0,
-          createdAt: new Date().toISOString(),
-          lastActive: new Date().toISOString(),
-        }),
-        tier: newTier,
-        lastActive: new Date().toISOString(),
-      };
-      await jsonDbService.upsertDocument('eating_users', uid, updated);
+      await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+        method: 'PATCH',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ tier: newTier }),
+      });
     } catch (e) {
       console.warn('Failed to sync tier override to remote db', e);
     }
@@ -176,15 +176,12 @@ class AdminService {
     }
 
     try {
-      const existing = await jsonDbService.getDocument<AdminUserSummary>('eating_users', uid);
-      if (existing) {
-        await jsonDbService.upsertDocument('eating_users', uid, {
-          ...existing,
-          chatsToday: 0,
-          photosToday: 0,
-          lastActive: new Date().toISOString(),
-        });
-      }
+      await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+        method: 'PATCH',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ resetQuotas: true }),
+      });
     } catch {
       // offline fallback
     }

@@ -2,8 +2,7 @@ import { DailyLog, NutritionPlan } from '../types/nutrition';
 import { UserSettings, DEFAULT_USER_SETTINGS } from '../types/settings';
 import { DEFAULT_NUTRITION_PLAN } from '../data/defaultPlan';
 import { runLegacyDataMigration } from './legacyMigration';
-
-const DB_BASE_URL = 'https://db.dunhas.com/api';
+import { getAuthHeaders } from '../../features/auth/authService';
 
 interface SyncItem {
   collection: string;
@@ -15,6 +14,7 @@ interface SyncItem {
 class JsonDbService {
   private isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private userId: string | null = null;
+  private hasServerGeminiKey = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -36,26 +36,20 @@ class JsonDbService {
     return this.userId;
   }
 
-  private getCollection(name: string): string {
-    return this.userId ? `user_${this.userId}_${name}` : name;
+  setHasServerGeminiKey(hasKey: boolean) {
+    this.hasServerGeminiKey = hasKey;
+  }
+
+  getHasServerGeminiKey(): boolean {
+    return this.hasServerGeminiKey;
+  }
+
+  private isRemoteEnabled(): boolean {
+    return Boolean(this.userId && this.userId !== 'guest_user' && !this.userId.startsWith('e2e_'));
   }
 
   getCacheKey(key: string): string {
     return this.userId ? `eh_${this.userId}_${key}` : `eh_${key}`;
-  }
-
-  private getDbApiKey(): string {
-    const key = this.getCacheKey('settings');
-    const cached = typeof window !== 'undefined' ? localStorage.getItem(key) : null;
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (parsed.remoteDbApiKey) return parsed.remoteDbApiKey;
-      } catch {
-        // ignore
-      }
-    }
-    return import.meta.env.VITE_DB_API_KEY || '';
   }
 
   getOnlineStatus(): boolean {
@@ -72,18 +66,13 @@ class JsonDbService {
     if (legacyModels.includes(settings.activeModel)) {
       settings.activeModel = 'gemini-3.5-flash-lite';
     }
-
-    const envKey = import.meta.env.VITE_GEMINI_API_KEY;
-    if (!settings.geminiApiKey && envKey) {
-      settings.geminiApiKey = envKey;
-    }
     return settings;
   }
 
   async saveUserSettings(settings: UserSettings): Promise<void> {
     const key = this.getCacheKey('settings');
     localStorage.setItem(key, JSON.stringify(settings));
-    await this.upsertDocument(this.getCollection('user_settings'), 'preferences', settings);
+    await this.upsertDocument('user_settings', 'preferences', settings);
   }
 
   // --- NUTRITION PLAN ---
@@ -99,7 +88,7 @@ class JsonDbService {
     }
 
     try {
-      const remote = await this.getDocument<NutritionPlan>(this.getCollection('food_plan'), 'active_plan');
+      const remote = await this.getDocument<NutritionPlan>('food_plan', 'active_plan');
       if (remote) {
         localStorage.setItem(key, JSON.stringify(remote));
         return remote;
@@ -115,7 +104,7 @@ class JsonDbService {
   async saveNutritionPlan(plan: NutritionPlan): Promise<void> {
     const key = this.getCacheKey('active_plan');
     localStorage.setItem(key, JSON.stringify(plan));
-    await this.upsertDocument(this.getCollection('food_plan'), 'active_plan', plan);
+    await this.upsertDocument('food_plan', 'active_plan', plan);
   }
 
   // --- DAILY LOGS ---
@@ -125,7 +114,7 @@ class JsonDbService {
     const localLog: DailyLog | null = cached ? JSON.parse(cached) : null;
 
     try {
-      const remote = await this.getDocument<DailyLog>(this.getCollection('eating_logs'), date);
+      const remote = await this.getDocument<DailyLog>('eating_logs', date);
       if (remote && (!localLog || new Date(remote.updatedAt) > new Date(localLog.updatedAt))) {
         localStorage.setItem(key, JSON.stringify(remote));
         return remote;
@@ -140,7 +129,7 @@ class JsonDbService {
   async saveDailyLog(log: DailyLog): Promise<void> {
     const key = this.getCacheKey(`log_${log.date}`);
     localStorage.setItem(key, JSON.stringify(log));
-    await this.upsertDocument(this.getCollection('eating_logs'), log.date, log);
+    await this.upsertDocument('eating_logs', log.date, log);
   }
 
   async getRecentLogs(limit = 14): Promise<DailyLog[]> {
@@ -159,12 +148,11 @@ class JsonDbService {
       }
     }
 
-    const apiKey = this.getDbApiKey();
-    if (apiKey) {
+    if (this.isRemoteEnabled()) {
       try {
-        const collection = this.getCollection('eating_logs');
-        const res = await fetch(`${DB_BASE_URL}/${collection}?limit=${limit}&offset=0`, {
-          headers: { 'x-api-key': apiKey },
+        const res = await fetch(`/api/data/eating_logs?limit=${limit}&offset=0`, {
+          headers: getAuthHeaders(),
+          credentials: 'include',
         });
         if (res.ok) {
           const json = await res.json();
@@ -197,11 +185,11 @@ class JsonDbService {
 
   // --- LOW LEVEL HTTP + QUEUE ---
   async getDocument<T>(collection: string, id: string): Promise<T | null> {
-    const apiKey = this.getDbApiKey();
-    if (!apiKey) return null;
+    if (!this.isRemoteEnabled()) return null;
     try {
-      const response = await fetch(`${DB_BASE_URL}/${collection}/${id}`, {
-        headers: { 'x-api-key': apiKey },
+      const response = await fetch(`/api/data/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, {
+        headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (!response.ok) return null;
       const json = await response.json();
@@ -212,15 +200,12 @@ class JsonDbService {
   }
 
   async upsertDocument(collection: string, id: string, data: unknown): Promise<void> {
-    const apiKey = this.getDbApiKey();
-    if (!apiKey) {
-      // Local-only mode, no remote configured
-      return;
-    }
+    if (!this.isRemoteEnabled()) return;
     try {
-      const response = await fetch(`${DB_BASE_URL}/${collection}/${id}`, {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
+      const response = await fetch(`/api/data/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(data),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -230,11 +215,11 @@ class JsonDbService {
   }
 
   async listDocuments<T>(collection: string, limit = 50): Promise<T[]> {
-    const apiKey = this.getDbApiKey();
-    if (!apiKey) return [];
+    if (!this.isRemoteEnabled()) return [];
     try {
-      const res = await fetch(`${DB_BASE_URL}/${collection}?limit=${limit}`, {
-        headers: { 'x-api-key': apiKey },
+      const res = await fetch(`/api/data/${encodeURIComponent(collection)}?limit=${limit}`, {
+        headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (!res.ok) return [];
       const json = await res.json();
@@ -247,7 +232,7 @@ class JsonDbService {
   private enqueueSync(item: SyncItem) {
     const syncKey = this.getCacheKey('pending_syncs');
     const queue: SyncItem[] = JSON.parse(localStorage.getItem(syncKey) || '[]');
-    const existingIdx = queue.findIndex(q => q.collection === item.collection && q.id === item.id);
+    const existingIdx = queue.findIndex((q) => q.collection === item.collection && q.id === item.id);
     if (existingIdx >= 0) {
       queue[existingIdx] = item;
     } else {
@@ -257,23 +242,25 @@ class JsonDbService {
   }
 
   private async flushSyncQueue() {
+    if (!this.isRemoteEnabled()) return;
     const syncKey = this.getCacheKey('pending_syncs');
     const queueStr = localStorage.getItem(syncKey);
     if (!queueStr) return;
     const queue: SyncItem[] = JSON.parse(queueStr);
     if (queue.length === 0) return;
 
-    const apiKey = this.getDbApiKey();
-    if (!apiKey) return;
-
     const failedTimestamps = new Set<number>();
     for (const item of queue) {
       try {
-        const response = await fetch(`${DB_BASE_URL}/${item.collection}/${item.id}`, {
-          method: 'POST',
-          headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify(item.data),
-        });
+        const response = await fetch(
+          `/api/data/${encodeURIComponent(item.collection)}/${encodeURIComponent(item.id)}`,
+          {
+            method: 'PUT',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(item.data),
+          }
+        );
         if (!response.ok) failedTimestamps.add(item.timestamp);
       } catch {
         failedTimestamps.add(item.timestamp);
@@ -282,7 +269,7 @@ class JsonDbService {
 
     const currentQueue: SyncItem[] = JSON.parse(localStorage.getItem(syncKey) || '[]');
     const remaining = currentQueue.filter(
-      item => failedTimestamps.has(item.timestamp) || !queue.some(q => q.timestamp === item.timestamp)
+      (item) => failedTimestamps.has(item.timestamp) || !queue.some((q) => q.timestamp === item.timestamp)
     );
     localStorage.setItem(syncKey, JSON.stringify(remaining));
   }

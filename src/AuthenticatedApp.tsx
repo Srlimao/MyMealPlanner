@@ -34,7 +34,7 @@ const emptyLog = (date: string): DailyLog => ({
 
 export function AuthenticatedApp() {
   const { user } = useAuth();
-  const isAdmin = adminService.isAdmin(user?.email);
+  const isAdmin = adminService.isAdmin(user?.email, user);
 
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [currentDate, setCurrentDate] = useState<string>(() => getLocalDateString());

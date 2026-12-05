@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eating-helper-v1';
+const CACHE_NAME = 'eating-helper-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -35,8 +35,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Skip external API requests (e.g. Gemini, db.dunhas.com, Google Fonts)
+  // Skip external API requests and same-origin API routes
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
